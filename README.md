@@ -28,8 +28,31 @@ All three services (`llm`, `stt`, `tts`) should report `ok`.
 ## GitHub Pages deployment
 
 The frontend is deployed to GitHub Pages by `.github/workflows/deploy-pages.yml`.
-GitHub Pages is a **static preview only**: sign-in and AI features need the local API, so the hosted
-page shows setup instructions and links to `http://localhost:3000`.
+GitHub Pages is static hosting, so it cannot run the API, PostgreSQL, Ollama or
+the speech services by itself. Instead, the Pages build points at whatever API
+origin is stored in the `PUBLIC_API_URL` repository variable.
+
+### Make the GitHub Pages link fully functional
+
+Keep the local Docker stack running, then:
+
+```bash
+pnpm run host:pages
+```
+
+That script starts a Cloudflare quick tunnel to the local API, saves the public
+HTTPS URL as `PUBLIC_API_URL`, and triggers a Pages rebuild. The hosted link then
+has real sign-in, progress saving and AI features.
+
+The quick-tunnel URL exists only while the Docker stack and the
+`commskills-tunnel` container keep running. After a computer restart, rerun
+`pnpm run host:pages` to refresh the URL and rebuild the site.
+
+For an always-on deployment, host the API + PostgreSQL and an
+OpenAI-compatible LLM on a cloud provider, set `PUBLIC_API_URL` to that API
+origin (for example `https://commskills-api.onrender.com`), and run the Pages
+workflow. `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_CHAT_MODEL` let the API use any
+OpenAI-compatible provider instead of local Ollama.
 
 Run the full app locally:
 

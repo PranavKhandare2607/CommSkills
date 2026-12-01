@@ -43,12 +43,12 @@ docker run -d --name commskills-tunnel --restart unless-stopped `
   --url "http://host.docker.internal:$Port" | Out-Null
 
 $url = $null
+$logFile = Join-Path $env:TEMP "commskills-tunnel.log"
 for ($i = 0; $i -lt 30; $i++) {
   Start-Sleep -Seconds 2
-  $ErrorActionPreference = "SilentlyContinue"
-  $log = docker logs commskills-tunnel 2>&1 | Out-String
-  $ErrorActionPreference = "Stop"
-  $match = [regex]::Match($log, "https://[a-z0-9-]+\.trycloudflare\.com")
+  cmd /c "docker logs commskills-tunnel > `"$logFile`" 2>&1"
+  $log = Get-Content $logFile -Raw -ErrorAction SilentlyContinue
+  $match = [regex]::Match([string]$log, "https://[a-z0-9-]+\.trycloudflare\.com")
   if ($match.Success) {
     $url = $match.Value
     break

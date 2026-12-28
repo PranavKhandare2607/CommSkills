@@ -62,7 +62,8 @@ if (-not $url) {
 Write-Host "Tunnel URL: $url"
 Write-Host "Waiting for the public API to answer ..."
 $healthy = $false
-for ($i = 0; $i -lt 20; $i++) {
+# A newly created quick-tunnel hostname can take up to a minute to propagate DNS.
+for ($i = 0; $i -lt 60; $i++) {
   try {
     Invoke-RestMethod "$url/api/healthz" -TimeoutSec 5 | Out-Null
     $healthy = $true

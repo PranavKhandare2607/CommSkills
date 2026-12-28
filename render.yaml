@@ -1,0 +1,51 @@
+﻿# Always-on cloud deployment for CommSkills (API + PostgreSQL).
+# Deploy at https://render.com/doc/blueprint — after deployment, set the
+# GitHub repository variable PUBLIC_API_URL to the Render service URL
+# (https://commskills-api.onrender.com) and rerun the Deploy to GitHub Pages
+# workflow. LLM_API_KEY must be supplied when importing the blueprint.
+services:
+  - type: web
+    name: commskills-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile.api
+    plan: free
+    healthCheckPath: /api/healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "8080"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: commskills-db
+          property: connectionString
+      # Any OpenAI-compatible provider works. Groq has a generous free tier;
+      # alternatively use https://api.openai.com/v1 with gpt-4o-mini.
+      - key: LLM_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_CHAT_MODEL
+        value: llama-3.3-70b-versatile
+      - key: LLM_REQUEST_TIMEOUT_MS
+        value: "120000"
+      - key: LOCAL_PREMIUM_MODE
+        value: "true"
+      - key: SEED_DEMO_USER
+        value: "true"
+      - key: COOKIE_SECURE
+        value: "true"
+      # Server-side STT/TTS are optional in the cloud; the frontend uses
+      # browser speech recognition and synthesis when these are unset.
+      - key: STT_BASE_URL
+        value: ""
+      - key: TTS_BASE_URL
+        value: ""
+      - key: LOG_LEVEL
+        value: info
+
+databases:
+  - name: commskills-db
+    plan: free
+    databaseName: commskills
+    user: commskills

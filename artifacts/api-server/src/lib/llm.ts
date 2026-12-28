@@ -48,6 +48,15 @@ export function getLlmConfig(): LlmConfig {
   };
 }
 
+/** Ollama-specific keep_alive must not be sent to cloud OpenAI-compatible APIs. */
+function isOllamaBaseUrl(baseUrl: string): boolean {
+  return /127\.0\.0\.1|localhost|host\.docker\.internal|:11434|ollama/i.test(baseUrl);
+}
+
+function ollamaOnlyOptions(): Record<string, unknown> {
+  return isOllamaBaseUrl(getLlmConfig().baseUrl) ? { keep_alive: KEEP_MODEL_LOADED } : {};
+}
+
 let cached: { client: OpenAI; key: string } | null = null;
 
 export function getLlmClient(): OpenAI {
@@ -148,7 +157,7 @@ export async function chatJson<T = any>(
         temperature: params.temperature ?? 0.7,
         messages,
         response_format: { type: "json_object" },
-        keep_alive: KEEP_MODEL_LOADED,
+        ...ollamaOnlyOptions(),
       } as any,
       { signal: params.signal },
     );
@@ -205,7 +214,7 @@ export async function streamChat(params: StreamChatParams): Promise<void> {
         temperature: params.temperature ?? 0.7,
         messages: params.messages as any,
         stream: true,
-        keep_alive: KEEP_MODEL_LOADED,
+        ...ollamaOnlyOptions(),
       } as any,
       { signal: params.signal },
     );
@@ -253,13 +262,31 @@ export async function getLlmStatus(): Promise<LlmStatus> {
             .map((m: any) => m.id)
             .join(", ")}`,
     };
-  } catch (err: any) {
-    return {
-      ok: false,
-      model: cfg.model,
-      baseUrl: cfg.baseUrl,
-      error: `Cannot reach Ollama: ${err?.message ?? err}`,
-    };
+  } catch {
+    // Some cloud providers do not implement /models; fall back to a tiny
+    // completion probe so health reflects whether generation actually works.
+    try {
+      const probe = new OpenAI({
+        baseURL: cfg.baseUrl,
+        apiKey: cfg.apiKey,
+        timeout: 8000,
+        maxRetries: 0,
+      });
+      await probe.chat.completions.create({
+        model: cfg.model,
+        messages: [{ role: "user", content: "ping" }],
+        max_completion_tokens: 1,
+        ...ollamaOnlyOptions(),
+      } as any);
+      return { ok: true, model: cfg.model, baseUrl: cfg.baseUrl };
+    } catch (probeErr: any) {
+      return {
+        ok: false,
+        model: cfg.model,
+        baseUrl: cfg.baseUrl,
+        error: `Cannot reach LLM provider: ${probeErr?.message ?? probeErr}`,
+      };
+    }
   }
 }
 

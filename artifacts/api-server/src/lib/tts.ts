@@ -1,4 +1,4 @@
-const TTS_BASE_URL = process.env.TTS_BASE_URL ?? "http://tts:8080";
+const TTS_BASE_URL = (process.env.TTS_BASE_URL ?? "http://tts:8080").trim();
 
 export type TtsVoice = "en_US" | "hi_IN" | "en_IN";
 
@@ -17,6 +17,10 @@ export interface TtsStyle {
 const PERCENT_PATTERN = /^[+-]\d{1,3}%$/;
 const PITCH_PATTERN = /^[+-]\d{1,3}Hz$/;
 
+function ttsEnabled(): boolean {
+  return Boolean(TTS_BASE_URL);
+}
+
 // Only forward known-safe Edge-TTS values; ignore anything else from a client.
 function sanitizeStyle(style?: TtsStyle): TtsStyle | undefined {
   if (!style || typeof style !== "object") return undefined;
@@ -32,6 +36,9 @@ export async function synthesizeSpeech(
   voice: TtsVoice,
   style?: TtsStyle,
 ): Promise<SynthesizedSpeech> {
+  if (!ttsEnabled()) {
+    throw new Error("Server text-to-speech is not configured.");
+  }
   const response = await fetch(`${TTS_BASE_URL}/speak`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -49,7 +56,10 @@ export async function synthesizeSpeech(
   };
 }
 
-export async function getTtsStatus(): Promise<{ ok: boolean; baseUrl: string; error?: string }> {
+export async function getTtsStatus(): Promise<{ ok: boolean; optional?: boolean; baseUrl: string; error?: string }> {
+  if (!ttsEnabled()) {
+    return { ok: true, optional: true, baseUrl: "", error: "Not configured (browser speech synthesis can be used)" };
+  }
   try {
     const response = await fetch(`${TTS_BASE_URL}/health`);
     if (!response.ok) return { ok: false, baseUrl: TTS_BASE_URL, error: `HTTP ${response.status}` };

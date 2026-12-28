@@ -48,10 +48,24 @@ The quick-tunnel URL exists only while the Docker stack and the
 `commskills-tunnel` container keep running. After a computer restart, rerun
 `pnpm run host:pages` to refresh the URL and rebuild the site.
 
-For an always-on deployment, host the API + PostgreSQL and an
-OpenAI-compatible LLM on a cloud provider, set `PUBLIC_API_URL` to that API
-origin (for example `https://commskills-api.onrender.com`), and run the Pages
-workflow. `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_CHAT_MODEL` let the API use any
+For an always-on deployment that does **not** depend on your computer, a
+[Render Blueprint](./render.yaml) is included:
+
+1. Create a free account on [Render](https://render.com) and connect this GitHub
+   repository.
+2. Import `render.yaml` as a Blueprint and provide an `LLM_API_KEY` for an
+   OpenAI-compatible provider (the blueprint defaults to Groq's free tier;
+   `LLM_BASE_URL` and `LLM_CHAT_MODEL` can be changed to OpenAI, Together, etc.).
+3. Set the GitHub repository variable `PUBLIC_API_URL` to the Render service URL
+   (for example `https://commskills-api.onrender.com`) and rerun the
+   `Deploy to GitHub Pages` workflow.
+
+`STT_BASE_URL` and `TTS_BASE_URL` may be left empty in the cloud: voice input
+then uses the browser's Web Speech API and voice output uses browser speech
+synthesis. Set them to hosted speech services if you want server-side Indian
+neural voices and Whisper transcription everywhere.
+
+`LLM_BASE_URL`, `LLM_API_KEY` and `LLM_CHAT_MODEL` let the API use any
 OpenAI-compatible provider instead of local Ollama.
 
 Run the full app locally:

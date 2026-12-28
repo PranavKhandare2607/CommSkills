@@ -1,4 +1,4 @@
-const STT_BASE_URL = process.env.STT_BASE_URL ?? "http://stt:8080";
+const STT_BASE_URL = (process.env.STT_BASE_URL ?? "http://stt:8080").trim();
 
 export interface TranscribeResult {
   text: string;
@@ -6,7 +6,14 @@ export interface TranscribeResult {
   duration?: number;
 }
 
+function sttEnabled(): boolean {
+  return Boolean(STT_BASE_URL);
+}
+
 export async function transcribeAudio(audioBuffer: Buffer, filename = "audio.webm", language?: string): Promise<TranscribeResult> {
+  if (!sttEnabled()) {
+    throw new Error("Speech-to-text is not configured on this server.");
+  }
   const formData = new FormData();
   formData.append("file", new Blob([new Uint8Array(audioBuffer)], { type: "audio/webm" }), filename);
   if (language) formData.append("language", language);
@@ -24,7 +31,10 @@ export async function transcribeAudio(audioBuffer: Buffer, filename = "audio.web
   return response.json() as Promise<TranscribeResult>;
 }
 
-export async function getSttStatus(): Promise<{ ok: boolean; baseUrl: string; error?: string }> {
+export async function getSttStatus(): Promise<{ ok: boolean; optional?: boolean; baseUrl: string; error?: string }> {
+  if (!sttEnabled()) {
+    return { ok: true, optional: true, baseUrl: "", error: "Not configured (browser speech recognition can be used)" };
+  }
   try {
     const response = await fetch(`${STT_BASE_URL}/health`);
     if (!response.ok) return { ok: false, baseUrl: STT_BASE_URL, error: `HTTP ${response.status}` };

@@ -12,11 +12,10 @@ router.get("/healthz", async (_req, res) => {
     getTtsStatus(),
   ]);
 
-  // Return the full diagnostics object. Do not run it through the generated
-  // HealthCheckResponse schema (it only declares `status`, which would strip
-  // the per-service statuses we need for local troubleshooting).
+  // STT/TTS are optional in cloud deployments (browser speech APIs are used as fallback).
+  const coreOk = llm.ok;
   res.json({
-    status: llm.ok && stt.ok && tts.ok ? "ok" : "degraded",
+    status: coreOk && stt.ok && tts.ok ? "ok" : coreOk ? "degraded" : "unhealthy",
     services: { llm, stt, tts },
   });
 });

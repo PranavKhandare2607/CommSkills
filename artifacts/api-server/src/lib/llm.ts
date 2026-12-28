@@ -122,6 +122,16 @@ export function isOllamaEndpoint(baseUrl: string): boolean {
   }
 }
 
+/** True for OpenRouter's OpenAI-compatible endpoint (including the configured free model). */
+export function isOpenRouterEndpoint(baseUrl: string): boolean {
+  try {
+    const hostname = new URL(baseUrl).hostname.toLowerCase();
+    return hostname === "openrouter.ai" || hostname.endsWith(".openrouter.ai");
+  } catch {
+    return false;
+  }
+}
+
 /** Combines all system instructions + JSON_OUTPUT_INSTRUCTION into exactly one system message. */
 export function buildChatJsonMessages(params: ChatJsonParams): ChatMessage[] {
   const systemParts: string[] = [];
@@ -151,6 +161,12 @@ export function buildChatJsonRequestBody(
   if (isOllamaEndpoint(cfg.baseUrl)) {
     body.response_format = { type: "json_object" };
     body.keep_alive = KEEP_MODEL_LOADED;
+  } else if (isOpenRouterEndpoint(cfg.baseUrl)) {
+    // Nemotron 3.5 Lightning is a reasoning model without response_format
+    // support: thinking tokens share max_completion_tokens with visible output
+    // and can consume the entire budget, leaving empty content. Its metadata
+    // reports reasoning.mandatory = false, so effort "none" disables thinking.
+    body.reasoning = { effort: "none" };
   }
   return body;
 }
@@ -250,10 +266,12 @@ function candidateJsonObjects(raw: string): string[] {
  * is NEVER converted; callers receive LlmInvalidJsonError instead.
  */
 export function parseJsonLoose(raw: string): Record<string, unknown> {
-  const trimmed = (raw ?? "").trim();
-  if (!trimmed) {
+  // Some reasoning providers still emit <think>...</think> blocks around the answer.
+  const cleaned = (raw ?? "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  if (!cleaned) {
     throw new LlmInvalidJsonError("Model returned empty output");
   }
+  const trimmed = cleaned;
 
   const direct = tryParseObject(trimmed);
   if (direct) return direct;

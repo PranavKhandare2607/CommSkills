@@ -112,6 +112,7 @@ test("provider request construction: exactly one system message, Ollama gets res
 
   assert.deepEqual(body.response_format, { type: "json_object" });
   assert.equal(body.keep_alive, -1);
+  assert.equal("reasoning" in body, false);
   assert.equal(body.model, "commskills-turbo");
   assert.equal(body.max_completion_tokens, 700);
   assert.equal(body.temperature, 0);
@@ -124,6 +125,7 @@ test("provider request construction: OpenRouter free model gets neither response
 
   assert.equal("response_format" in body, false);
   assert.equal("keep_alive" in body, false);
+  assert.deepEqual(body.reasoning, { effort: "none" });
   assert.equal(body.model, "nvidia/nemotron-3.5-lightning:free");
   assert.equal((body.messages as any[]).filter((m) => m.role === "system").length, 1);
   assert.equal((body.messages as any[])[0].content.includes(JSON_OUTPUT_INSTRUCTION), true);
@@ -157,6 +159,13 @@ test("parseJsonLoose: JSON inside Markdown fences", () => {
 test("parseJsonLoose: JSON surrounded by explanatory text", () => {
   assert.deepEqual(
     parseJsonLoose("Sure! Here is the result:\n" + JSON.stringify(PAYLOAD) + "\nHope this helps."),
+    PAYLOAD,
+  );
+});
+
+test("parseJsonLoose: strips <think> reasoning blocks before JSON extraction", () => {
+  assert.deepEqual(
+    parseJsonLoose("<think>Considering grammar rules...</think>\n" + JSON.stringify(PAYLOAD)),
     PAYLOAD,
   );
 });

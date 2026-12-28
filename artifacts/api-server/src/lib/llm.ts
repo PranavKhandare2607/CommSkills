@@ -17,6 +17,35 @@ export class LlmUnavailableError extends Error {
   }
 }
 
+/** Thrown when model output cannot be parsed into one JSON object or fails validation. */
+export class LlmInvalidJsonError extends Error {
+  kind: "invalid-json" = "invalid-json";
+  constructor(message = "Model did not return a valid JSON object") {
+    super(message);
+    this.name = "LlmInvalidJsonError";
+  }
+}
+
+const SAFE_LOG_ERROR_NAMES = new Set(["Error", "TypeError", "RangeError", "SyntaxError"]);
+
+/** Fixed diagnostic fields for logs — never includes provider messages, response content, keys, or user text. */
+export function safeErrorForLog(err: unknown): { name: string; message: string } {
+  if (err instanceof LlmUnavailableError) {
+    return { name: "LlmUnavailableError", message: "LLM provider unavailable" };
+  }
+  if (err instanceof LlmInvalidJsonError) {
+    return { name: "LlmInvalidJsonError", message: "Model did not return valid structured output" };
+  }
+  return {
+    name: err instanceof Error && SAFE_LOG_ERROR_NAMES.has(err.name) ? err.name : "UnknownError",
+    message: "Unexpected error",
+  };
+}
+
+/** Appended to the single system message so both providers are told to emit one JSON object. */
+export const JSON_OUTPUT_INSTRUCTION =
+  "Respond with exactly one valid JSON object. Do not use Markdown code fences and do not include any text before or after the JSON object.";
+
 export interface LlmConfig {
   baseUrl: string;
   apiKey: string;
@@ -71,6 +100,61 @@ export function getLlmClient(): OpenAI {
   return cached.client;
 }
 
+const OLLAMA_HOST_NAMES = new Set([
+  "localhost",
+  "127.0.0.1",
+  "::1",
+  "host.docker.internal",
+  "ollama",
+]);
+
+/** Explicit local Ollama endpoint check; OpenRouter and other remote hosts return false. */
+export function isOllamaEndpoint(baseUrl: string): boolean {
+  try {
+    const hostname = new URL(baseUrl).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    return (
+      OLLAMA_HOST_NAMES.has(hostname) ||
+      hostname.endsWith(".localhost") ||
+      hostname.endsWith(".local")
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Combines all system instructions + JSON_OUTPUT_INSTRUCTION into exactly one system message. */
+export function buildChatJsonMessages(params: ChatJsonParams): ChatMessage[] {
+  const systemParts: string[] = [];
+  if (params.system) systemParts.push(params.system);
+  for (const m of params.messages) {
+    if (m.role === "system" && m.content) systemParts.push(m.content);
+  }
+  systemParts.push(JSON_OUTPUT_INSTRUCTION);
+  return [
+    { role: "system", content: systemParts.join("\n\n") },
+    ...params.messages.filter((m) => m.role !== "system"),
+  ];
+}
+
+/** Request construction: Ollama-only fields are sent only to explicit Ollama endpoints. */
+export function buildChatJsonRequestBody(
+  cfg: LlmConfig,
+  params: ChatJsonParams,
+  messages: ChatMessage[],
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    model: cfg.model,
+    max_completion_tokens: params.maxTokens ?? 4096,
+    temperature: params.temperature ?? 0.7,
+    messages,
+  };
+  if (isOllamaEndpoint(cfg.baseUrl)) {
+    body.response_format = { type: "json_object" };
+    body.keep_alive = KEEP_MODEL_LOADED;
+  }
+  return body;
+}
+
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string;
@@ -96,6 +180,7 @@ const responseCache = new Map<string, { value: unknown; expires: number }>();
 
 function cacheKey(cfg: LlmConfig, params: ChatJsonParams): string {
   return JSON.stringify([
+    cfg.baseUrl,
     cfg.model,
     params.system ?? "",
     params.messages,
@@ -113,14 +198,84 @@ function isUnavailable(err: any): boolean {
   );
 }
 
-function parseJsonLoose(raw: string): any {
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function tryParseObject(candidate: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(raw);
+    const value = JSON.parse(candidate);
+    return isJsonObject(value) ? value : null;
   } catch {
-    const match = raw.match(/\{[\s\S]*\}/);
-    if (match) return JSON.parse(match[0]);
-    throw new Error("Invalid JSON from local model");
+    return null;
   }
+}
+
+/** Brace-balanced top-level object candidates, ignoring braces inside JSON strings. */
+function candidateJsonObjects(raw: string): string[] {
+  const candidates: string[] = [];
+  for (let start = 0; start < raw.length; start++) {
+    if (raw[start] !== "{") continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < raw.length; i++) {
+      const ch = raw[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        continue;
+      }
+      if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          candidates.push(raw.slice(start, i + 1));
+          break;
+        }
+      }
+    }
+  }
+  return candidates;
+}
+
+/**
+ * Extracts one JSON object from direct JSON, Markdown code fences, or
+ * brace-balanced JSON inside surrounding text. Plain text with no JSON object
+ * is NEVER converted; callers receive LlmInvalidJsonError instead.
+ */
+export function parseJsonLoose(raw: string): Record<string, unknown> {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) {
+    throw new LlmInvalidJsonError("Model returned empty output");
+  }
+
+  const direct = tryParseObject(trimmed);
+  if (direct) return direct;
+
+  const fenceRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+  let fenceMatch: RegExpExecArray | null;
+  while ((fenceMatch = fenceRegex.exec(trimmed)) !== null) {
+    const parsed = tryParseObject(fenceMatch[1].trim());
+    if (parsed) return parsed;
+  }
+
+  for (const candidate of candidateJsonObjects(trimmed)) {
+    const parsed = tryParseObject(candidate);
+    if (parsed) return parsed;
+  }
+
+  throw new LlmInvalidJsonError("Model did not return a valid JSON object");
+}
+
+/** Lets tests isolate response-cache entries between cases. */
+export function clearLlmResponseCache(): void {
+  responseCache.clear();
 }
 
 /**
@@ -144,23 +299,13 @@ export async function chatJson<T = any>(
     responseCache.delete(key);
   }
 
-  const messages: any[] = [
-    ...(params.system ? [{ role: "system", content: params.system }] : []),
-    ...params.messages,
-  ];
+  const messages = buildChatJsonMessages(params);
 
   try {
-    const completion = await client.chat.completions.create(
-      {
-        model: cfg.model,
-        max_completion_tokens: params.maxTokens ?? 4096,
-        temperature: params.temperature ?? 0.7,
-        messages,
-        response_format: { type: "json_object" },
-        ...ollamaOnlyOptions(),
-      } as any,
-      { signal: params.signal },
-    );
+    const body = buildChatJsonRequestBody(cfg, params, messages);
+    const completion = await client.chat.completions.create(body as any, {
+      signal: params.signal,
+    });
 
     const raw = completion.choices[0]?.message?.content ?? "";
     const parsed = parseJsonLoose(raw);
@@ -169,7 +314,7 @@ export async function chatJson<T = any>(
     if (schema) {
       const validated = schema.safeParse(parsed);
       if (!validated.success || validated.data === undefined) {
-        throw new Error("Local model JSON failed schema validation");
+        throw new LlmInvalidJsonError("Model JSON failed schema validation");
       }
       result = validated.data;
     } else {
@@ -187,7 +332,7 @@ export async function chatJson<T = any>(
     return result;
   } catch (err) {
     if (isUnavailable(err)) {
-      throw new LlmUnavailableError("Local LLM unavailable. Check Ollama is running.");
+      throw new LlmUnavailableError("LLM provider unavailable. Check the configured endpoint.");
     }
     throw err;
   }
@@ -214,7 +359,7 @@ export async function streamChat(params: StreamChatParams): Promise<void> {
         temperature: params.temperature ?? 0.7,
         messages: params.messages as any,
         stream: true,
-        ...ollamaOnlyOptions(),
+        ...(isOllamaEndpoint(cfg.baseUrl) ? { keep_alive: KEEP_MODEL_LOADED } : {}),
       } as any,
       { signal: params.signal },
     );
@@ -225,7 +370,7 @@ export async function streamChat(params: StreamChatParams): Promise<void> {
     }
   } catch (err) {
     if (isUnavailable(err)) {
-      throw new LlmUnavailableError("Local LLM unavailable. Check Ollama is running.");
+      throw new LlmUnavailableError("LLM provider unavailable. Check the configured endpoint.");
     }
     throw err;
   }
@@ -296,6 +441,8 @@ export async function getLlmStatus(): Promise<LlmStatus> {
  */
 export async function warmLlm(): Promise<void> {
   const cfg = getLlmConfig();
+  // Ollama-only warm-up: skip entirely for OpenRouter.
+  if (!isOllamaEndpoint(cfg.baseUrl)) return;
   try {
     const client = new OpenAI({
       baseURL: cfg.baseUrl,

@@ -6,7 +6,7 @@ import {
 } from "@workspace/api-zod";
 import { requireAuth } from "../middlewares/requireAuth";
 import { checkLockedFeatureAccess } from "../lib/subscriptionUtils";
-import { streamChat, chatJson, LlmUnavailableError } from "../lib/llm";
+import { streamChat, chatJson, LlmUnavailableError, safeErrorForLog } from "../lib/llm";
 import { synthesizeSpeech } from "../lib/tts";
 
 const router: IRouter = Router();
@@ -332,7 +332,7 @@ Return a JSON object with integer scores from 0 to 100 for relevanceScore, struc
     );
     res.json(result);
   } catch (err) {
-    req.log.error({ err }, "Interview answer scoring failed");
+    req.log.error({ err: safeErrorForLog(err) }, "Interview answer scoring failed");
     res.status(500).json({ error: "Could not score this interview answer" });
   }
 });
@@ -435,7 +435,7 @@ Return ONLY valid JSON in this EXACT shape:
         improvements: (parsed as any).improvements ?? ["Maintain steady eye contact", "Speak with more confidence", "Use the STAR method for answers"],
       });
     } catch (err) {
-      req.log.error({ err }, "Feedback generation failed");
+      req.log.error({ err: safeErrorForLog(err) }, "Feedback generation failed");
       res.json({
         communicationScore: 70,
         confidenceLevel: 70,

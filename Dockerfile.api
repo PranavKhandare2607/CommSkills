@@ -39,4 +39,4 @@ COPY --from=builder /app/artifacts/api-server/dist ./dist
 COPY --from=builder /app/lib/db/drizzle ./drizzle
 
 EXPOSE 8080
-CMD ["node", "--enable-source-maps", "./dist/index.mjs"]
+CMD ["node", "--enable-source-maps", "/opt/render/project/src/dist/index.mjs"]
